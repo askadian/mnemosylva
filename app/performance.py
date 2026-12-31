@@ -54,6 +54,8 @@ def build_perf_entry(
     upsert_sec: float,
     commit_sec: float,
     db_size_bytes: int,
+    bytes_hashed: int = 0,
+    hash_mode: str = 'metadata_only',
     peak_rss_mb: float | None = None,
     profile: str | None = None,
     peak_heap_mb: float | None = None,
@@ -68,7 +70,9 @@ def build_perf_entry(
     files_per_sec = round(file_count / safe_duration, 1) if safe_duration > 0 else 0.0
     dirs_per_sec = round(dir_count / safe_duration, 1) if safe_duration > 0 else 0.0
     total_mb = total_bytes / (1024 * 1024)
-    mb_per_sec = round(total_mb / safe_duration, 2) if safe_duration > 0 else 0.0
+    hashed_mb = bytes_hashed / (1024 * 1024)
+    mb_per_sec = round(hashed_mb / safe_duration, 2) if safe_duration > 0 else 0.0
+    indexed_mb_per_sec = round(total_mb / safe_duration, 2) if safe_duration > 0 else 0.0
     bytes_per_file = round(db_size_bytes / file_count, 1) if file_count > 0 and db_size_bytes > 0 else 0.0
 
     entry: dict = {
@@ -83,11 +87,14 @@ def build_perf_entry(
         'dir_count': dir_count,
         'error_count': error_count,
         'total_bytes': total_bytes,
+        'bytes_hashed': bytes_hashed,
+        'hash_mode': hash_mode,
         'unique_types': unique_types,
         'duration_sec': round(safe_duration, 6),
         'files_per_sec': files_per_sec,
         'dirs_per_sec': dirs_per_sec,
         'mb_per_sec': mb_per_sec,
+        'indexed_mb_per_sec': indexed_mb_per_sec,
         'stages': {
             'walk_sec': round(walk_sec, 6),
             'stat_sec': round(stat_sec, 6),
@@ -205,7 +212,8 @@ def format_perf_line(entry: dict) -> str:
         f"{entry.get('dir_count')} dirs | {entry.get('duration_sec'):.3f}s "
         f"({entry.get('files_per_sec'):.1f} files/s, {entry.get('mb_per_sec'):.2f} MB/s) | "
         f"walk={stages.get('walk_sec', 0):.3f}s stat={stages.get('stat_sec', 0):.3f}s "
-        f"hash={stages.get('hash_sec', 0):.3f}s upsert={stages.get('upsert_sec', 0):.3f}s "
+        f"hash={stages.get('hash_sec', 0):.3f}s/{entry.get('bytes_hashed', 0)} bytes "
+        f"upsert={stages.get('upsert_sec', 0):.3f}s "
         f"commit={stages.get('commit_sec', 0):.3f}s | "
         f"RSS={entry.get('peak_rss_mb', 0):.1f} MB"
     )

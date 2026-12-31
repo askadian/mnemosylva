@@ -38,6 +38,7 @@ The web interface allows you to manage the file index and browse its contents.
 **2. Scanning Files:**
 
 *   Once the database is initialized, you can start scanning directories.
+*   A scan indexes file metadata only; it does not read file contents to calculate hashes.
 *   **Specify Directory (Optional):**
     *   By default, Mnemosylva will scan your user's home directory (e.g., `/home/youruser` on Linux, `C:\Users\youruser` on Windows - note the double backslash for Windows paths in this documentation).
     *   To scan a different directory, type its full path into the **"Directory"** text field (e.g., `/mnt/data/photos` or `D:\Documents`).
@@ -55,11 +56,27 @@ The web interface allows you to manage the file index and browse its contents.
     *   **File Count:** The number of files processed in the last scan.
     *   **File Types:** A summary of the different file extensions found and how many of each.
 
-**4. Stopping a Scan:**
+**4. Hashing Selected Files:**
+
+*   Select one or more files using the checkboxes in the file table, then click **"Hash selected"**.
+*   SHA-256 hashing runs as a background job and reads files in bounded chunks. Progress is shown in the page, and the job can be cancelled.
+*   Each file shows its hash state: `not_requested`, `queued`, `running`, `complete`, `stale`, `failed`, or `cancelled`.
+*   A hash can be requested programmatically by posting indexed file IDs to `POST /api/hash-jobs`:
+
+    ```bash
+    curl -X POST http://127.0.0.1:5000/api/hash-jobs \
+      -H 'Content-Type: application/json' \
+      -d '{"file_ids":[1,2]}'
+    ```
+
+    The response includes a job `id`. Poll `GET /api/hash-jobs/<id>` for progress and per-file outcomes, or post to `POST /api/hash-jobs/<id>/cancel` to cancel.
+*   Hashing reads file contents. On mounted/cloud-backed folders this may cause downloads or provider charges.
+
+**5. Stopping a Scan:**
 
 *   If a scan is taking too long or you want to halt it for any reason, click the **"Stop"** button. The scan will stop, and any files indexed up to that point will be saved.
 
-**5. Browsing and Filtering Indexed Files:**
+**6. Browsing and Filtering Indexed Files:**
 
 *   **File Table:** The main part of the page displays a table of the "Top 100 by Last Modified" files from your index. For each file, it shows:
     *   **Name:** The file name.
@@ -71,7 +88,7 @@ The web interface allows you to manage the file index and browse its contents.
     *   Click any of these buttons to show *only* files of that type in the table.
     *   Click **"Show All"** to remove the filter and display all file types again.
 
-**6. Shutting Down the Application:**
+**7. Shutting Down the Application:**
 
 *   To stop the Mnemosylva application, go to the terminal or command prompt where you launched it and press `Ctrl+C`.
 
@@ -82,9 +99,9 @@ This section provides information for developers looking to understand, modify, 
 ### Core Technologies
 
 *   **Python 3:** The application is written in Python 3.
-*   **Flask:** A lightweight web framework used for the user interface. Key Flask concepts in use include routes (`@app.route`), request handling (`request` object), template rendering (`render_template_string`), and URL generation (`url_for`).
-*   **SQLite3:** The `sqlite3` standard library module is used for all database operations. SQL queries are embedded directly in the Python code.
-*   **HTML/JavaScript:** The frontend is a single HTML page with some inline JavaScript for client-side filtering.
+*   **Flask:** A lightweight web framework used for UI routes, JSON APIs, and Jinja templates.
+*   **SQLite3:** The `sqlite3` standard library module stores file metadata and hash state.
+*   **HTML/JavaScript:** The frontend provides browsing, file selection, and hash-job progress controls.
 
 ### Project Structure
 
@@ -92,64 +109,29 @@ This section provides information for developers looking to understand, modify, 
     *   Database setup and utility functions.
     *   The file scanning logic.
     *   Flask application definition and routes.
+*   `app/hashing.py`: Bounded background SHA-256 jobs, cancellation, and per-file results.
 *   `file_index.db`: The SQLite database file that is created/used by the application. It's not part of the source code itself but is generated at runtime.
 *   `.gitignore`: Standard file for ignoring generated files (like `__pycache__`, `*.db`).
 *   `README.md`: Basic readme.
 
 ### Key Code Components
 
-**1. Configuration (Global Variables):**
+*   `app/connectors/`: Discovers files and supplies metadata/fingerprints for storage backends.
+*   `app/scanning.py`: Performs background metadata-only scans and records scan progress.
+*   `app/db.py`: Creates/migrates the SQLite index and preserves hash state during metadata upserts.
+*   `app/hashing.py`: Queues bounded, cancellable SHA-256 jobs for indexed file IDs and tracks per-file results.
+*   `app/routes.py`: Serves the browser UI, scan controls, and `POST /api/hash-jobs`, `GET /api/hash-jobs/<id>`, and cancellation endpoints.
+*   `app/performance.py` and `benchmark.py`: Record scan throughput/stage metrics and compare metadata-only with explicitly hash-enabled benchmark runs.
 
-*   `DB_PATH`: Path to the database file.
-*   `SCAN_DIR`: Default directory to scan.
-*   `MAX_DEMO_FILES`: Limit for demo mode scans.
-*   `DEMO_MODE`: Boolean flag, controlled by UI for scans.
-*   `VERBOSE`: Boolean flag, controls console output during scans.
-*   `SCANNING`: Boolean flag, indicates if a scan is active. Critical for controlling the scanner thread.
-*   `SCANNER_THREAD`: Holds the `threading.Thread` object for the scanner.
-*   `SCAN_METADATA`: Dictionary storing results from the last scan.
+New scans do not read file contents. Existing hashes without a saved file fingerprint are retained but marked stale, because their currentness cannot be verified.
 
-**2. Database (`create_db`, `clear_index`, `get_file_hash`):**
+To compare metadata-only indexing with explicitly hashing every file in a synthetic corpus, run:
 
-*   `create_db()`: Sets up the `files` table. Schema:
-    *   `id` INTEGER PRIMARY KEY
-    *   `path` TEXT UNIQUE
-    *   `name` TEXT
-    *   `size` INTEGER
-    *   `created` TEXT (ISO datetime)
-    *   `modified` TEXT (ISO datetime)
-    *   `hash` TEXT (SHA256)
-*   `clear_index()`: Empties the `files` table.
-*   `get_file_hash(path)`: Calculates SHA256 hash. Errors are caught and printed if `VERBOSE` is true.
+```bash
+python benchmark.py --profile tiny --rows 0 --no-log --compare-hashing --tracemalloc
+```
 
-**3. Scanner (`scan_directory` function):**
-
-*   Runs in a separate thread (`threading.Thread`) to keep the UI responsive.
-*   Uses `os.walk` for directory traversal.
-*   Collects file stats (`os.stat`) and hashes.
-*   Uses `INSERT OR REPLACE INTO files ...` to add/update file records. This means re-scanning a directory will update existing entries based on the unique `path`.
-*   Checks the `SCANNING` global flag in its loops to allow for early termination if the "Stop" button is pressed.
-*   Populates `SCAN_METADATA` upon completion or stoppage.
-
-**4. Flask Web Application (`app`):**
-
-*   **`@app.route('/')` (index):**
-    *   Fetches the 100 most recently modified files.
-    *   Fetches distinct file extensions for the filter buttons.
-    *   Renders an HTML string directly using `render_template_string`. The HTML includes inline CSS and JavaScript.
-    *   Displays `SCAN_METADATA`.
-*   **`@app.route('/action', methods=['POST'])` (action):**
-    *   Handles form submissions from the main page.
-    *   `action_type`: Determines whether to `initialize`, `scan`, or `stop`.
-    *   Manages the `SCANNER_THREAD` lifecycle for scanning.
-    *   Updates global `DEMO_MODE` based on form input.
-    *   Redirects to `/` after the action.
-
-**5. Main Execution (`if __name__ == '__main__':`)**
-
-*   Calls `create_db()` to ensure DB is ready.
-*   `webbrowser.open()`: Attempts to open the app in a browser for convenience.
-*   `app.run(debug=False)`: Starts the Flask development server.
+Benchmark records include the hash mode, bytes hashed, hash-stage time, and optional Python heap peak. Process peak RSS is a high-water mark, so use separate benchmark processes when comparing RSS values.
 
 ### Potential Areas for Extension or Modification
 

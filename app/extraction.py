@@ -2,19 +2,45 @@
 
 import hashlib
 import os
+from collections.abc import Callable
 
 from app.connectors.base import StorageConnector
+from app.config import HASH_CHUNK_SIZE
 
 
-def get_file_hash(connector: StorageConnector, path: str, verbose: bool = False) -> str | None:
-    """Compute the SHA-256 hex digest for a file via the given connector."""
+class HashCancelledError(Exception):
+    """Raised when an in-progress file hash is cancelled."""
+
+
+def get_file_hash(
+    connector: StorageConnector,
+    path: str,
+    verbose: bool = False,
+    *,
+    chunk_size: int = HASH_CHUNK_SIZE,
+    should_cancel: Callable[[], bool] | None = None,
+) -> tuple[str, int]:
+    """Return a SHA-256 digest and bytes read, using bounded reads."""
+    if chunk_size <= 0:
+        raise ValueError('chunk_size must be greater than zero')
+
+    digest = hashlib.sha256()
+    bytes_read = 0
     try:
         with connector.open_file(path) as f:
-            return hashlib.sha256(f.read()).hexdigest()
-    except Exception as e:
+            while True:
+                if should_cancel is not None and should_cancel():
+                    raise HashCancelledError(f'Hashing cancelled for {path}')
+                chunk = f.read(chunk_size)
+                if not chunk:
+                    break
+                digest.update(chunk)
+                bytes_read += len(chunk)
+    except Exception as exc:
         if verbose:
-            print(f"Hashing failed for {path}: {e}")
-        return None
+            print(f"Hashing failed for {path}: {exc}")
+        raise
+    return digest.hexdigest(), bytes_read
 
 
 def extract_extension(name: str) -> str:
@@ -41,10 +67,19 @@ def format_size(size: int | None) -> str:
         return f'{size / (1024 * 1024 * 1024):.1f} GB'
 
 
-def enrich_file_row(name: str, path: str, size: int | None, modified: str) -> tuple:
+def enrich_file_row(
+    file_id: int,
+    name: str,
+    path: str,
+    size: int | None,
+    modified: str,
+    file_hash: str | None,
+    hash_status: str,
+    hash_error: str | None,
+) -> tuple:
     """Build the enriched tuple expected by the index template.
 
-    Returns ``(name, path, size_raw, size_label, modified, ext, dirname)``.
+    Returns the display tuple consumed by the file index template.
     """
     return (
         name,
@@ -54,4 +89,8 @@ def enrich_file_row(name: str, path: str, size: int | None, modified: str) -> tu
         modified,
         extract_extension(name),
         extract_dirname(path),
+        file_id,
+        hash_status,
+        file_hash,
+        hash_error,
     )

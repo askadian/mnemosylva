@@ -9,7 +9,7 @@ from datetime import datetime
 from app.config import DEFAULT_DEMO_MODE, DEFAULT_VERBOSE, MAX_DEMO_FILES, PERF_LOG_PATH
 from app.connectors.base import StorageConnector
 from app.db import get_connection, upsert_file
-from app.extraction import extract_extension, get_file_hash
+from app.extraction import extract_extension
 from app.performance import (
     append_perf_entry,
     build_perf_entry,
@@ -108,11 +108,7 @@ class Scanner:
                         stat_sec += time.perf_counter() - t0
 
                         t0 = time.perf_counter()
-                        file_hash = get_file_hash(self.connector, full_path, verbose=verbose)
-                        hash_sec += time.perf_counter() - t0
-
-                        t0 = time.perf_counter()
-                        upsert_file(c, file_meta, file_hash)
+                        upsert_file(c, file_meta)
                         upsert_sec += time.perf_counter() - t0
 
                         ext = extract_extension(name)

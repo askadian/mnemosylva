@@ -106,18 +106,26 @@
             <b>{{ "{:,}".format(total) }}</b> files{% if not show_junk %} (system files hidden){% endif %}
           {% endif %}
         </span>
+        <div class="hash-controls">
+          <button type="button" id="hash-selected" disabled>Hash selected</button>
+          <button type="button" id="cancel-hash-job" class="btn-stop" hidden>Cancel hashing</button>
+          <span id="hash-job-status" role="status" aria-live="polite"></span>
+        </div>
       </div>
 
       <table>
         <colgroup>
+          <col class="col-select">
           <col class="col-name">
           <col class="col-path">
           <col class="col-size">
           <col class="col-modified">
+          <col class="col-hash">
           <col class="col-actions">
         </colgroup>
         <thead>
           <tr>
+            <th><input type="checkbox" id="select-page" aria-label="Select files on this page"></th>
             {% set cols = [('name','Name'), ('path','Path'), ('size','Size'), ('modified','Modified')] %}
             {% for col_key, col_label in cols %}
               {% set is_sorted = (sort == col_key) %}
@@ -130,17 +138,25 @@
                 </a>
               </th>
             {% endfor %}
+            <th>SHA-256</th>
             <th>Actions</th>
           </tr>
         </thead>
         <tbody id="file-tbody">
           {% for f in files %}
-          {# f: (name, path, size_raw, size_label, modified, ext, dirname) #}
+          {# f: (name, path, size, size_label, modified, ext, dirname, id, hash_status, hash, hash_error) #}
           <tr class="file" data-ext="{{ f[5] }}" data-name="{{ f[0]|lower }}">
+            <td class="col-select">
+              <input type="checkbox" class="hash-select" value="{{ f[7] }}"
+                     aria-label="Select {{ f[0] }} for hashing">
+            </td>
             <td class="col-name" title="{{ f[0] }}">{{ f[0] }}</td>
             <td class="col-path" title="{{ f[1] }}">{{ f[1] }}</td>
             <td class="col-size">{{ f[3] }}</td>
             <td class="col-modified">{{ f[4] }}</td>
+            <td class="col-hash" title="{{ f[10] or f[9] or '' }}">
+              {{ f[8].replace('_', ' ')|capitalize }}{% if f[9] %}<span class="hash-digest"> · {{ f[9][:12] }}</span>{% endif %}
+            </td>
             <td class="col-actions">
               <a class="link-open"   href="file://{{ f[1] }}" target="_blank">Open</a>
               <a class="link-folder" href="file://{{ f[6] }}" target="_blank">Folder ↗</a>
@@ -148,7 +164,7 @@
           </tr>
           {% endfor %}
           {% if not files %}
-          <tr><td colspan="5" class="no-results">No files found.</td></tr>
+          <tr><td colspan="7" class="no-results">No files found.</td></tr>
           {% endif %}
         </tbody>
       </table>
