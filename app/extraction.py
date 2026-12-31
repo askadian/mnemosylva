@@ -76,6 +76,8 @@ def enrich_file_row(
     file_hash: str | None,
     hash_status: str,
     hash_error: str | None,
+    is_deleted: bool,
+    deleted_at: str | None,
 ) -> tuple:
     """Build the enriched tuple expected by the index template.
 
@@ -93,4 +95,6 @@ def enrich_file_row(
         hash_status,
         file_hash,
         hash_error,
+        is_deleted,
+        deleted_at,
     )

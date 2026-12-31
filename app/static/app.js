@@ -55,7 +55,7 @@ const HASH_JOB_KEY = 'mnemosylva-active-hash-job';
 let hashPollStarted = false;
 
 function selectedFileIds() {
-  return Array.from(document.querySelectorAll('.hash-select:checked'))
+  return Array.from(document.querySelectorAll('.hash-select:checked:not(:disabled)'))
     .map(input => Number(input.value))
     .filter(fileId => Number.isInteger(fileId) && fileId > 0);
 }
@@ -169,3 +169,98 @@ if (activeHashJob) {
   pollHashJob(activeHashJob);
 }
 updateHashSelection();
+
+// ── Per-file refresh and details ──────────────────────────────
+const detailsDialog = document.getElementById('file-details-dialog');
+const detailsList = document.getElementById('file-details-list');
+const detailsError = document.getElementById('file-details-error');
+const detailLabels = {
+  id: 'Database ID',
+  path: 'Path',
+  name: 'Name',
+  size: 'Size (bytes)',
+  created: 'Created',
+  modified: 'Modified',
+  file_fingerprint: 'File fingerprint',
+  hash: 'SHA-256 hash',
+  hash_algorithm: 'Hash algorithm',
+  hash_fingerprint: 'Hash fingerprint',
+  hash_status: 'Hash status',
+  hash_error: 'Hash error',
+  is_deleted: 'Deleted',
+  deleted_at: 'Deleted at',
+  recommendation: 'Recommendation',
+  summary: 'Summary'
+};
+
+function renderFileDetails(details) {
+  detailsList.replaceChildren();
+  Object.entries(detailLabels).forEach(([key, label]) => {
+    const term = document.createElement('dt');
+    term.textContent = label;
+    const value = document.createElement('dd');
+    const rawValue = details[key];
+    value.textContent = rawValue === null || rawValue === undefined
+      ? ''
+      : key === 'is_deleted'
+        ? (rawValue ? 'Yes' : 'No')
+        : String(rawValue);
+    detailsList.append(term, value);
+  });
+}
+
+document.getElementById('close-file-details').addEventListener('click', function () {
+  detailsDialog.close();
+});
+
+document.querySelectorAll('.details-file').forEach(button => {
+  button.addEventListener('click', async function () {
+    detailsError.textContent = '';
+    detailsList.replaceChildren();
+    document.getElementById('file-details-title').textContent = 'Loading file details…';
+    detailsDialog.showModal();
+    try {
+      const response = await fetch(`/api/files/${encodeURIComponent(button.dataset.fileId)}`);
+      const details = await response.json();
+      if (!response.ok) throw new Error(details.error || 'Unable to load file details.');
+      document.getElementById('file-details-title').textContent = details.name || 'File details';
+      renderFileDetails(details);
+    } catch (error) {
+      document.getElementById('file-details-title').textContent = 'File details';
+      detailsError.textContent = error.message;
+    }
+  });
+});
+
+document.querySelectorAll('.refresh-file').forEach(button => {
+  button.addEventListener('click', async function () {
+    const fileId = button.dataset.fileId;
+    const row = button.closest('tr');
+    const hashSelected = Boolean(row.querySelector('.hash-select')?.checked);
+    hashJobStatus.textContent = 'Refreshing file metadata…';
+    button.disabled = true;
+    try {
+      const response = await fetch(`/api/files/${encodeURIComponent(fileId)}/refresh`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ hash_selected: hashSelected })
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Unable to refresh file.');
+      if (result.is_deleted) {
+        hashJobStatus.textContent = 'File is missing and has been marked deleted.';
+        setTimeout(() => window.location.reload(), 900);
+        return;
+      }
+      if (result.hash_job) {
+        await pollHashJob(result.hash_job.id);
+        return;
+      }
+      hashJobStatus.textContent = 'File metadata refreshed.';
+      setTimeout(() => window.location.reload(), 700);
+    } catch (error) {
+      hashJobStatus.textContent = error.message;
+      button.disabled = false;
+    }
+  });
+});

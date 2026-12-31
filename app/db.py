@@ -29,7 +29,9 @@ def create_db(db_path: str) -> None:
                         hash_fingerprint TEXT,
                         file_fingerprint TEXT,
                         hash_status TEXT NOT NULL DEFAULT 'not_requested',
-                        hash_error TEXT
+                        hash_error TEXT,
+                        is_deleted INTEGER NOT NULL DEFAULT 0,
+                        deleted_at TEXT
                     )''')
         existing_columns = {row[1] for row in c.execute('PRAGMA table_info(files)')}
         migrations = {
@@ -38,6 +40,8 @@ def create_db(db_path: str) -> None:
             'file_fingerprint': 'TEXT',
             'hash_status': "TEXT NOT NULL DEFAULT 'not_requested'",
             'hash_error': 'TEXT',
+            'is_deleted': 'INTEGER NOT NULL DEFAULT 0',
+            'deleted_at': 'TEXT',
         }
         for name, definition in migrations.items():
             if name not in existing_columns:
@@ -84,6 +88,7 @@ def upsert_file(
                modified = excluded.modified,
                hash_status = CASE
                    WHEN files.hash IS NOT NULL
+                       AND excluded.file_fingerprint IS NOT NULL
                        AND files.hash_fingerprint = excluded.file_fingerprint THEN 'complete'
                    WHEN files.hash IS NOT NULL THEN 'stale'
                    WHEN files.file_fingerprint = excluded.file_fingerprint THEN files.hash_status
@@ -93,7 +98,9 @@ def upsert_file(
                    WHEN files.file_fingerprint = excluded.file_fingerprint THEN files.hash_error
                    ELSE NULL
                END,
-               file_fingerprint = excluded.file_fingerprint""",
+               file_fingerprint = excluded.file_fingerprint,
+               is_deleted = 0,
+               deleted_at = NULL""",
         (
             file_meta.path,
             file_meta.name,
@@ -105,6 +112,56 @@ def upsert_file(
     )
 
 
+def get_file_for_refresh(db_path: str, file_id: int) -> tuple[str, str] | None:
+    conn = get_connection(db_path)
+    try:
+        return conn.execute(
+            'SELECT path, name FROM files WHERE id = ?',
+            (file_id,),
+        ).fetchone()
+    finally:
+        conn.close()
+
+
+def mark_file_deleted(db_path: str, file_id: int, deleted_at: str) -> bool:
+    """Soft-delete an indexed file while retaining its recorded metadata."""
+    conn = get_connection(db_path)
+    try:
+        cursor = conn.execute(
+            """UPDATE files
+               SET is_deleted = 1, deleted_at = ?,
+                   hash_status = CASE WHEN hash IS NULL THEN hash_status ELSE 'stale' END
+               WHERE id = ?""",
+            (deleted_at, file_id),
+        )
+        conn.commit()
+        return cursor.rowcount == 1
+    finally:
+        conn.close()
+
+
+def get_file_details(db_path: str, file_id: int) -> dict | None:
+    conn = get_connection(db_path)
+    try:
+        conn.row_factory = sqlite3.Row
+        row = conn.execute(
+            """SELECT id, path, name, size, created, modified, file_fingerprint,
+                      hash, hash_algorithm, hash_fingerprint, hash_status, hash_error,
+                      is_deleted, deleted_at
+               FROM files WHERE id = ?""",
+            (file_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        details = dict(row)
+        details['is_deleted'] = bool(details['is_deleted'])
+        details['recommendation'] = ''
+        details['summary'] = ''
+        return details
+    finally:
+        conn.close()
+
+
 def query_hash_candidates(db_path: str, file_ids: list[int]) -> list[tuple]:
     """Fetch indexed rows eligible for an explicit hash request."""
     placeholders = ','.join('?' for _ in file_ids)
@@ -112,7 +169,7 @@ def query_hash_candidates(db_path: str, file_ids: list[int]) -> list[tuple]:
     try:
         return conn.execute(
             f"""SELECT id, path, name, file_fingerprint, hash_status
-                FROM files WHERE id IN ({placeholders})""",
+                FROM files WHERE id IN ({placeholders}) AND is_deleted = 0""",
             file_ids,
         ).fetchall()
     finally:
@@ -183,6 +240,7 @@ def query_files(
     direction: str,
     page: int,
     per_page: int,
+    show_deleted: bool = False,
 ) -> tuple[list[tuple], int, int, int]:
     """Query paginated file rows matching the given filter and sort criteria.
 
@@ -191,6 +249,9 @@ def query_files(
     """
     sort, direction = normalize_sort(sort, direction)
     where, params = build_where_clause(show_junk, search_query or None)
+    deletion_condition = '' if show_deleted else 'is_deleted = 0'
+    if deletion_condition:
+        where = f'{where} AND {deletion_condition}' if where else f'WHERE {deletion_condition}'
     order_by = f"ORDER BY {VALID_SORT_COLS[sort]} {direction.upper()}"
 
     conn = get_connection(db_path)
@@ -203,7 +264,8 @@ def query_files(
         offset = (page - 1) * per_page
 
         c.execute(
-            f"""SELECT id, name, path, size, modified, hash, hash_status, hash_error
+            f"""SELECT id, name, path, size, modified, hash, hash_status, hash_error,
+                       is_deleted, deleted_at
                 FROM files {where} {order_by} LIMIT ? OFFSET ?""",
             params + [per_page, offset],
         )

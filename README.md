@@ -83,6 +83,10 @@ The web interface allows you to manage the file index and browse its contents.
     *   **Path:** The full path to the file. This is a clickable link (`file://...`) that *may* open the file directly on your computer, depending on your browser's security settings and operating system configuration.
     *   **Size (bytes):** The file size.
     *   **Modified:** The date and time the file was last modified.
+    *   **Status:** Whether the file is present or has been marked deleted.
+*   **Refresh:** Click a row's **Refresh** action to update its metadata. If the source file is missing, its index record is retained and marked deleted. Select the row's hash checkbox before refreshing if you also want to enqueue a SHA-256 hash.
+*   **Details:** Click **Details** to view the properties stored for a file. Recommendation and Summary are reserved fields and are empty for now.
+*   **Deleted files:** Deleted records are hidden by default. Select **Show deleted** to view them. If a later scan finds a previously deleted file again, its record is restored to the present list.
 *   **Filter by File Type:**
     *   Above the file table, you'll see buttons for each unique file extension found in the current view (e.g., `.txt`, `.jpg`, `.pdf`).
     *   Click any of these buttons to show *only* files of that type in the table.
@@ -128,7 +132,7 @@ This section provides information for developers looking to understand, modify, 
 *   `app/scanning.py`: Performs background metadata-only scans and records scan progress.
 *   `app/db.py`: Creates/migrates the SQLite index and preserves hash state during metadata upserts.
 *   `app/hashing.py`: Queues bounded, cancellable SHA-256 jobs for indexed file IDs and tracks per-file results.
-*   `app/routes.py`: Serves the browser UI, scan controls, and `POST /api/hash-jobs`, `GET /api/hash-jobs/<id>`, and cancellation endpoints.
+*   `app/routes.py`: Serves the browser UI, scan controls, hash-job endpoints, and per-file details/refresh endpoints (`GET /api/files/<id>`, `POST /api/files/<id>/refresh`).
 *   `app/performance.py` and `benchmark.py`: Record scan throughput/stage metrics and compare metadata-only with explicitly hash-enabled benchmark runs.
 
 New scans do not read file contents. Existing hashes without a saved file fingerprint are retained but marked stale, because their currentness cannot be verified.
