@@ -1,10 +1,20 @@
 """Flask routes for browsing, searching, and controlling the file index."""
 
 import os
+from datetime import datetime, timezone
 
 from flask import Blueprint, Response, current_app, jsonify, redirect, render_template, request, url_for
 
-from app.db import clear_index, create_db, query_files
+from app.db import (
+    clear_index,
+    create_db,
+    get_file_details,
+    get_file_for_refresh,
+    get_connection,
+    mark_file_deleted,
+    query_files,
+    upsert_file,
+)
 from app.extraction import enrich_file_row, format_size
 from app.performance import load_perf_entries, summarize_perf_entries
 from app.search import list_file_types, normalize_sort
@@ -30,6 +40,7 @@ def status():
 def index():
     page = max(1, request.args.get('page', 1, type=int))
     show_junk = request.args.get('show_junk', '0') == '1'
+    show_deleted = request.args.get('show_deleted', '0') == '1'
     search_query = request.args.get('q', '').strip()
     sort, direction = normalize_sort(
         request.args.get('sort', 'modified'),
@@ -44,11 +55,18 @@ def index():
         direction=direction,
         page=page,
         per_page=current_app.config['PER_PAGE'],
+        show_deleted=show_deleted,
     )
 
     files = [
-        enrich_file_row(file_id, name, path, size, modified, file_hash, hash_status, hash_error)
-        for file_id, name, path, size, modified, file_hash, hash_status, hash_error in raw_files
+        enrich_file_row(
+            file_id, name, path, size, modified, file_hash, hash_status,
+            hash_error, is_deleted, deleted_at
+        )
+        for (
+            file_id, name, path, size, modified, file_hash, hash_status,
+            hash_error, is_deleted, deleted_at
+        ) in raw_files
     ]
 
     scanner = _get_scanner()
@@ -65,6 +83,7 @@ def index():
         total_pages=total_pages,
         total=total,
         show_junk=show_junk,
+        show_deleted=show_deleted,
         search_query=search_query,
         sort=sort,
         direction=direction,
@@ -135,6 +154,63 @@ def cancel_hash_job(job_id: str):
     if job is None:
         return jsonify({'error': 'Hash job not found.'}), 404
     return jsonify(job), 202
+
+
+@web_bp.route('/api/files/<int:file_id>', methods=['GET'])
+def file_details(file_id: int):
+    details = get_file_details(current_app.config['DB_PATH'], file_id)
+    if details is None:
+        return jsonify({'error': 'Indexed file not found.'}), 404
+    return jsonify(details)
+
+
+@web_bp.route('/api/files/<int:file_id>/refresh', methods=['POST'])
+def refresh_file(file_id: int):
+    scanner = _get_scanner()
+    hash_jobs = _get_hash_jobs()
+    if scanner.is_scanning() or hash_jobs.has_active_jobs():
+        return jsonify({'error': 'Wait for active scans and hash jobs to finish before refreshing a file.'}), 409
+
+    payload = request.get_json(silent=True)
+    hash_selected = payload.get('hash_selected', False) if isinstance(payload, dict) else False
+    if not isinstance(hash_selected, bool):
+        return jsonify({'error': 'hash_selected must be a boolean.'}), 400
+
+    db_path = current_app.config['DB_PATH']
+    indexed_file = get_file_for_refresh(db_path, file_id)
+    if indexed_file is None:
+        return jsonify({'error': 'Indexed file not found.'}), 404
+    path, name = indexed_file
+
+    try:
+        file_meta = scanner.connector.stat_file(path, name)
+    except FileNotFoundError:
+        deleted_at = datetime.now(timezone.utc).isoformat()
+        if not mark_file_deleted(db_path, file_id, deleted_at):
+            return jsonify({'error': 'Indexed file not found.'}), 404
+        return jsonify(get_file_details(db_path, file_id))
+    except PermissionError as exc:
+        return jsonify({'error': f'File access denied: {exc}'}), 403
+    except OSError as exc:
+        return jsonify({'error': f'Unable to refresh file metadata: {exc}'}), 500
+
+    conn = get_connection(db_path)
+    try:
+        upsert_file(conn.cursor(), file_meta)
+        conn.commit()
+    finally:
+        conn.close()
+
+    details = get_file_details(db_path, file_id)
+    if details is None:
+        return jsonify({'error': 'Indexed file not found after refresh.'}), 404
+    details['hash_job'] = None
+    if hash_selected:
+        try:
+            details['hash_job'] = hash_jobs.request_hashes([file_id])
+        except (ValueError, LookupError, RuntimeError) as exc:
+            return jsonify({'error': f'Metadata refreshed, but hashing could not be queued: {exc}'}), 409
+    return jsonify(details)
 
 
 @web_bp.route('/performance')

@@ -62,14 +62,30 @@
     <div class="toolbar">
       <form method="GET" action="{{ url_for('web.index') }}" id="search-form" style="display:contents">
         <input type="hidden" name="show_junk" value="{{ '1' if show_junk else '0' }}">
+        <input type="hidden" name="show_deleted" value="{{ '1' if show_deleted else '0' }}">
         <input type="hidden" name="sort" value="{{ sort }}">
         <input type="hidden" name="dir" value="{{ direction }}">
         <input type="text" name="q" id="search-input"
                value="{{ search_query }}" placeholder="Search filenames…" autocomplete="off">
         <button type="submit">Search</button>
         {% if search_query %}
-          <a href="{{ url_for('web.index', page=1, show_junk='1' if show_junk else '0', sort=sort, dir=direction) }}"
+          <a href="{{ url_for('web.index', page=1, show_junk='1' if show_junk else '0',
+                              show_deleted='1' if show_deleted else '0', sort=sort, dir=direction) }}"
              style="font-size:13px; color:#888; text-decoration:none;">✕ Clear</a>
+        {% endif %}
+
+        <span class="toolbar-sep">|</span>
+
+        {% if show_deleted %}
+          <a href="{{ url_for('web.index', page=1, show_deleted='0',
+                              show_junk='1' if show_junk else '0',
+                              q=search_query, sort=sort, dir=direction) }}"
+             class="file-filter-link">Hide deleted</a>
+        {% else %}
+          <a href="{{ url_for('web.index', page=1, show_deleted='1',
+                              show_junk='1' if show_junk else '0',
+                              q=search_query, sort=sort, dir=direction) }}"
+             class="file-filter-link">Show deleted</a>
         {% endif %}
       </form>
 
@@ -88,10 +104,14 @@
       <span class="toolbar-sep">|</span>
 
       {% if show_junk %}
-        <a href="{{ url_for('web.index', page=1, show_junk='0', q=search_query, sort=sort, dir=direction) }}"
+        <a href="{{ url_for('web.index', page=1, show_junk='0',
+                            show_deleted='1' if show_deleted else '0',
+                            q=search_query, sort=sort, dir=direction) }}"
            style="font-size:13px; color:#888; text-decoration:none;">Hide system files</a>
       {% else %}
-        <a href="{{ url_for('web.index', page=1, show_junk='1', q=search_query, sort=sort, dir=direction) }}"
+        <a href="{{ url_for('web.index', page=1, show_junk='1',
+                            show_deleted='1' if show_deleted else '0',
+                            q=search_query, sort=sort, dir=direction) }}"
            style="font-size:13px; color:#888; text-decoration:none;">Show system files</a>
       {% endif %}
     </div>
@@ -120,6 +140,7 @@
           <col class="col-path">
           <col class="col-size">
           <col class="col-modified">
+          <col class="col-file-status">
           <col class="col-hash">
           <col class="col-actions">
         </colgroup>
@@ -132,39 +153,50 @@
               {% set next_dir = 'asc' if (is_sorted and direction == 'desc') else 'desc' %}
               <th {% if is_sorted %}class="sorted"{% endif %}>
                 <a href="{{ url_for('web.index', page=1, sort=col_key, dir=next_dir,
-                                    show_junk='1' if show_junk else '0', q=search_query) }}">
+                                    show_junk='1' if show_junk else '0',
+                                    show_deleted='1' if show_deleted else '0',
+                                    q=search_query) }}">
                   {{ col_label }}
                   {% if is_sorted %}{{ '▲' if direction == 'asc' else '▼' }}{% else %}<span style="color:#bbb">⇅</span>{% endif %}
                 </a>
               </th>
             {% endfor %}
+            <th>Status</th>
             <th>SHA-256</th>
             <th>Actions</th>
           </tr>
         </thead>
         <tbody id="file-tbody">
           {% for f in files %}
-          {# f: (name, path, size, size_label, modified, ext, dirname, id, hash_status, hash, hash_error) #}
+          {# f: (name, path, size, size_label, modified, ext, dirname, id, hash_status, hash, hash_error, is_deleted, deleted_at) #}
           <tr class="file" data-ext="{{ f[5] }}" data-name="{{ f[0]|lower }}">
             <td class="col-select">
               <input type="checkbox" class="hash-select" value="{{ f[7] }}"
+                     {% if f[11] %}disabled{% endif %}
                      aria-label="Select {{ f[0] }} for hashing">
             </td>
             <td class="col-name" title="{{ f[0] }}">{{ f[0] }}</td>
             <td class="col-path" title="{{ f[1] }}">{{ f[1] }}</td>
             <td class="col-size">{{ f[3] }}</td>
             <td class="col-modified">{{ f[4] }}</td>
+            <td class="col-file-status">
+              {% if f[11] %}<span title="Deleted {{ f[12] or '' }}">Deleted</span>{% else %}Present{% endif %}
+            </td>
             <td class="col-hash" title="{{ f[10] or f[9] or '' }}">
               {{ f[8].replace('_', ' ')|capitalize }}{% if f[9] %}<span class="hash-digest"> · {{ f[9][:12] }}</span>{% endif %}
             </td>
             <td class="col-actions">
-              <a class="link-open"   href="file://{{ f[1] }}" target="_blank">Open</a>
-              <a class="link-folder" href="file://{{ f[6] }}" target="_blank">Folder ↗</a>
+              {% if not f[11] %}
+                <a class="link-open" href="file://{{ f[1] }}" target="_blank">Open</a>
+                <a class="link-folder" href="file://{{ f[6] }}" target="_blank">Folder ↗</a>
+              {% endif %}
+              <button type="button" class="file-action details-file" data-file-id="{{ f[7] }}">Details</button>
+              <button type="button" class="file-action refresh-file" data-file-id="{{ f[7] }}">Refresh</button>
             </td>
           </tr>
           {% endfor %}
           {% if not files %}
-          <tr><td colspan="7" class="no-results">No files found.</td></tr>
+          <tr><td colspan="8" class="no-results">No files found.</td></tr>
           {% endif %}
         </tbody>
       </table>
@@ -173,6 +205,7 @@
       <div class="pagination">
         {% if page > 1 %}
           <a href="{{ url_for('web.index', page=page-1, show_junk='1' if show_junk else '0',
+                              show_deleted='1' if show_deleted else '0',
                               q=search_query, sort=sort, dir=direction) }}">&larr; Prev</a>
         {% else %}
           <a class="disabled">&larr; Prev</a>
@@ -182,6 +215,7 @@
 
         {% if page < total_pages %}
           <a href="{{ url_for('web.index', page=page+1, show_junk='1' if show_junk else '0',
+                              show_deleted='1' if show_deleted else '0',
                               q=search_query, sort=sort, dir=direction) }}">Next &rarr;</a>
         {% else %}
           <a class="disabled">Next &rarr;</a>
@@ -190,6 +224,15 @@
     </div>
 
   </div><!-- .page -->
+
+  <dialog id="file-details-dialog" aria-labelledby="file-details-title">
+    <div class="details-dialog-header">
+      <h2 id="file-details-title">File details</h2>
+      <button type="button" id="close-file-details" aria-label="Close details">Close</button>
+    </div>
+    <p id="file-details-error" role="alert"></p>
+    <dl id="file-details-list"></dl>
+  </dialog>
 
   <script src="{{ url_for('static', filename='app.js') }}"></script>
 </body>
