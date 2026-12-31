@@ -72,11 +72,24 @@ The web interface allows you to manage the file index and browse its contents.
     The response includes a job `id`. Poll `GET /api/hash-jobs/<id>` for progress and per-file outcomes, or post to `POST /api/hash-jobs/<id>/cancel` to cancel.
 *   Hashing reads file contents. On mounted/cloud-backed folders this may cause downloads or provider charges.
 
-**5. Stopping a Scan:**
+**5. Finding and reviewing duplicate files:**
+
+*   Open **Duplicates** and click **Scan for duplicates** when you want to check. Candidate files are grouped by size first; SHA-256 is calculated only for files that have same-size candidates. Current hashes are reused, and missing or stale hashes use the cancellable background hashing flow.
+*   The results show confirmed byte-identical groups, file locations, size, copy count, and estimated reclaimable space if one copy is kept. Use the search, size filters, sort controls, or CSV export to review results. Estimated savings may differ from actual storage reclaimed because of hard links, compression, cloud versioning, or provider accounting.
+*   Hashing reads file contents and may download cloud-backed files or incur provider charges. You can cancel an active duplicate scan.
+*   Duplicate discovery and review never delete files.
+
+**6. Removing duplicate copies (separate, destructive action):**
+
+*   Open **Duplicate removal** from the finder. Select one copy to keep and explicitly check each copy to remove; nothing is selected for removal by default.
+*   **Ask for confirmation before removing each duplicate group** is enabled by default. Each selected group prompts with its file paths before removal. Unchecking it asks for one confirmation for the selected batch.
+*   Removal permanently deletes selected local files rather than moving them to the recycle bin. Before removal, the application rechecks each file's fingerprint and SHA-256 digest. At least one copy must remain in each group.
+
+**7. Stopping a Scan:**
 
 *   If a scan is taking too long or you want to halt it for any reason, click the **"Stop"** button. The scan will stop, and any files indexed up to that point will be saved.
 
-**6. Browsing and Filtering Indexed Files:**
+**8. Browsing and Filtering Indexed Files:**
 
 *   **File Table:** The main part of the page displays a table of the "Top 100 by Last Modified" files from your index. For each file, it shows:
     *   **Name:** The file name.
@@ -92,7 +105,7 @@ The web interface allows you to manage the file index and browse its contents.
     *   Click any of these buttons to show *only* files of that type in the table.
     *   Click **"Show All"** to remove the filter and display all file types again.
 
-**7. Shutting Down the Application:**
+**9. Shutting Down the Application:**
 
 *   To stop the Mnemosylva application, go to the terminal or command prompt where you launched it and press `Ctrl+C`.
 

@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 
 from app import config as default_config
 from app.connectors import LocalStorageConnector, StorageConnector
+from app.duplicates import DuplicateScanManager
 from app.hashing import HashJobManager
 from app.scanning import ScanState, Scanner
 
@@ -43,6 +44,11 @@ def create_app(
     app.extensions['hash_jobs'] = HashJobManager(
         db_path=app.config['DB_PATH'],
         connector=storage_connector,
+        max_batch=app.config['MAX_HASH_BATCH'],
+    )
+    app.extensions['duplicate_scans'] = DuplicateScanManager(
+        db_path=app.config['DB_PATH'],
+        hash_jobs=app.extensions['hash_jobs'],
         max_batch=app.config['MAX_HASH_BATCH'],
     )
 

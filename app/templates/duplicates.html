@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mnemosylva — Duplicate Finder</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
+</head>
+<body>
+  <header class="top-bar">
+    <h1>Duplicate Finder</h1>
+    <nav class="top-bar-actions">
+      <a href="{{ url_for('web.index') }}" class="top-bar-link">File index</a>
+      <a href="{{ url_for('web.duplicate_removal') }}" class="top-bar-link">Duplicate removal</a>
+    </nav>
+  </header>
+  <main class="page">
+    <section class="duplicate-warning">
+      Hashing reads full file contents and may download cloud-backed files or incur provider charges.
+      Duplicate discovery and review never remove files. Estimated savings assume one copy is kept;
+      hard links, compression, and cloud versioning may affect actual space recovered.
+    </section>
+    <section class="duplicate-toolbar">
+      <button type="button" id="start-duplicate-scan">Scan for duplicates</button>
+      <button type="button" id="cancel-duplicate-scan" class="btn-stop" hidden>Cancel scan</button>
+      <progress id="duplicate-progress" max="1" value="0" hidden></progress>
+      <span id="duplicate-scan-status" role="status" aria-live="polite"></span>
+      <details id="duplicate-hash-outcomes" hidden>
+        <summary>Per-file hash outcomes</summary>
+        <ul id="duplicate-hash-outcome-list"></ul>
+      </details>
+    </section>
+    <section class="duplicate-summary" aria-label="Duplicate summary">
+      <div><span>Duplicate groups</span><strong>{{ group_count }}</strong></div>
+      <div><span>Files in groups</span><strong>{{ duplicate_file_count }}</strong></div>
+      <div><span>Potential savings</span><strong>{{ format_size(reclaimable_bytes) }}</strong></div>
+    </section>
+    <form class="duplicate-filters" method="get">
+      <label>Search name or path <input name="q" value="{{ query }}"></label>
+      <label>Minimum file size (bytes) <input type="number" min="0" name="min_size" value="{{ min_size }}"></label>
+      <label>Maximum file size (bytes) <input type="number" min="0" name="max_size" value="{{ max_size }}"></label>
+      <label>Sort by
+        <select name="sort">
+          <option value="savings" {% if sort == 'savings' %}selected{% endif %}>Estimated savings</option>
+          <option value="size" {% if sort == 'size' %}selected{% endif %}>File size</option>
+          <option value="copies" {% if sort == 'copies' %}selected{% endif %}>Copy count</option>
+          <option value="name" {% if sort == 'name' %}selected{% endif %}>Name</option>
+        </select>
+      </label>
+      <label>Direction
+        <select name="dir">
+          <option value="desc" {% if direction == 'desc' %}selected{% endif %}>Descending</option>
+          <option value="asc" {% if direction == 'asc' %}selected{% endif %}>Ascending</option>
+        </select>
+      </label>
+      <button type="submit">Apply filters</button>
+      <a href="{{ url_for('web.duplicates') }}">Clear</a>
+      <a href="{{ url_for('web.export_duplicate_groups') }}">Export CSV</a>
+    </form>
+    <section class="duplicate-groups">
+      {% for group in groups %}
+      <details class="duplicate-group">
+        <summary>
+          <strong>{{ group.count }} identical files</strong>
+          <span>{{ format_size(group.size) }} each</span>
+          <span>{{ format_size(group.total_bytes) }} total</span>
+          <span>Potential savings: {{ format_size(group.reclaimable_bytes) }}</span>
+        </summary>
+        <p class="duplicate-hash">SHA-256: <code>{{ group.hash }}</code></p>
+        <ul class="duplicate-file-list">
+          {% for file in group.files %}
+          <li>
+            <span><strong>{{ file.name }}</strong><small>{{ file.path }}</small></span>
+            <span>{{ file.modified or 'Modified time unavailable' }}</span>
+            <a href="file://{{ file.path }}" target="_blank" rel="noopener">Open</a>
+            <button type="button" class="copy-path" data-path="{{ file.path }}">Copy path</button>
+          </li>
+          {% endfor %}
+        </ul>
+      </details>
+      {% else %}
+      <p class="no-results">No confirmed duplicate groups. Run a duplicate scan to check same-size candidates.</p>
+      {% endfor %}
+    </section>
+    {% if total_pages > 1 %}
+    <nav class="pagination">
+      {% if page > 1 %}
+        <a href="{{ url_for('web.duplicates', page=page-1, q=query, min_size=min_size, max_size=max_size, sort=sort, dir=direction) }}">Previous</a>
+      {% endif %}
+      <span>Page {{ page }} of {{ total_pages }}</span>
+      {% if page < total_pages %}
+        <a href="{{ url_for('web.duplicates', page=page+1, q=query, min_size=min_size, max_size=max_size, sort=sort, dir=direction) }}">Next</a>
+      {% endif %}
+    </nav>
+    {% endif %}
+  </main>
+  <script src="{{ url_for('static', filename='duplicates.js') }}"></script>
+</body>
+</html>

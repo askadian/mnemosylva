@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mnemosylva — Duplicate Removal</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
+</head>
+<body>
+  <header class="top-bar">
+    <h1>Duplicate Removal</h1>
+    <nav class="top-bar-actions">
+      <a href="{{ url_for('web.duplicates') }}" class="top-bar-link">Back to duplicate finder</a>
+      <a href="{{ url_for('web.index') }}" class="top-bar-link">File index</a>
+    </nav>
+  </header>
+  <main class="page">
+    <section class="duplicate-warning removal-warning">
+      This is a separate, destructive action. Selected files are permanently removed from local storage
+      (not moved to the recycle bin). Review the exact paths below. A copy must be selected to keep in
+      every group; nothing is selected for removal by default.
+    </section>
+    <form class="duplicate-filters" method="get">
+      <label>Search name or path <input name="q" value="{{ query }}"></label>
+      <label>Minimum file size (bytes) <input type="number" min="0" name="min_size" value="{{ min_size }}"></label>
+      <label>Maximum file size (bytes) <input type="number" min="0" name="max_size" value="{{ max_size }}"></label>
+      <label>Sort by
+        <select name="sort">
+          <option value="savings" {% if sort == 'savings' %}selected{% endif %}>Estimated savings</option>
+          <option value="size" {% if sort == 'size' %}selected{% endif %}>File size</option>
+          <option value="copies" {% if sort == 'copies' %}selected{% endif %}>Copy count</option>
+          <option value="name" {% if sort == 'name' %}selected{% endif %}>Name</option>
+        </select>
+      </label>
+      <label>Direction
+        <select name="dir">
+          <option value="desc" {% if direction == 'desc' %}selected{% endif %}>Descending</option>
+          <option value="asc" {% if direction == 'asc' %}selected{% endif %}>Ascending</option>
+        </select>
+      </label>
+      <button type="submit">Apply filters</button>
+    </form>
+    <section class="duplicate-groups" id="removal-groups">
+      {% for group in groups %}
+      <details class="duplicate-group" data-hash="{{ group.hash }}" data-size="{{ group.size }}">
+        <summary>
+          <strong>{{ group.count }} identical files</strong>
+          <span>{{ format_size(group.size) }} each</span>
+          <span>Potential savings: {{ format_size(group.reclaimable_bytes) }}</span>
+        </summary>
+        <p>For each path, choose either <b>Keep</b> or <b>Remove</b>. Removal is not selected by default.</p>
+        <ul class="duplicate-file-list">
+          {% for file in group.files %}
+          <li>
+            <span><strong>{{ file.name }}</strong><small>{{ file.path }}</small></span>
+            <label><input type="radio" name="keep-{{ page }}-{{ loop.index0 }}" value="{{ file.id }}" class="keep-copy"> Keep</label>
+            <label><input type="checkbox" value="{{ file.id }}" class="remove-copy"> Remove</label>
+            <a href="file://{{ file.path }}" target="_blank" rel="noopener">Open</a>
+          </li>
+          {% endfor %}
+        </ul>
+      </details>
+      {% else %}
+      <p class="no-results">No current confirmed duplicate groups are available for removal.</p>
+      {% endfor %}
+    </section>
+    {% if groups %}
+    <section class="removal-controls">
+      <label><input type="checkbox" id="ask-each-group" checked>
+        Ask for confirmation before removing each duplicate group
+      </label>
+      <button type="button" id="remove-selected-copies" class="btn-danger">Review and remove selected copies</button>
+      <span id="removal-status" role="status" aria-live="polite"></span>
+    </section>
+    {% endif %}
+    {% if total_pages > 1 %}
+    <nav class="pagination">
+      {% if page > 1 %}
+        <a href="{{ url_for('web.duplicate_removal', page=page-1, q=query, min_size=min_size, max_size=max_size, sort=sort, dir=direction) }}">Previous</a>
+      {% endif %}
+      <span>Page {{ page }} of {{ total_pages }}</span>
+      {% if page < total_pages %}
+        <a href="{{ url_for('web.duplicate_removal', page=page+1, q=query, min_size=min_size, max_size=max_size, sort=sort, dir=direction) }}">Next</a>
+      {% endif %}
+    </nav>
+    {% endif %}
+  </main>
+  <script src="{{ url_for('static', filename='duplicates.js') }}"></script>
+</body>
+</html>
