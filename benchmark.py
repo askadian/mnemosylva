@@ -22,7 +22,8 @@ from datetime import datetime, timedelta
 from app.config import PERF_LOG_PATH, PER_PAGE, VALID_SORT_COLS
 from app.connectors import LocalStorageConnector
 from app.db import create_db, get_connection, query_files
-from app.performance import append_perf_entry, format_perf_line
+from app.hashing import HashJobManager
+from app.performance import append_perf_entry, build_perf_entry, format_perf_line
 from app.scanning import Scanner
 from app.search import build_where_clause, normalize_sort
 
@@ -79,6 +80,7 @@ def run_scan_benchmark(
     verbose: bool = False,
     use_tracemalloc: bool = False,
     notes: str | None = None,
+    hash_files: bool = False,
 ) -> dict:
     """Run ``Scanner.scan_directory`` once and return its enriched benchmark record."""
     create_db(db_path)
@@ -98,19 +100,66 @@ def run_scan_benchmark(
                 meta = scanner.scan_directory(scan_dir, demo_mode=False, verbose=True)
         else:
             meta = scanner.scan_directory(scan_dir, demo_mode=False, verbose=False)
+
+        hash_duration = 0.0
+        bytes_hashed = 0
+        hash_errors = 0
+        if hash_files:
+            conn = get_connection(db_path)
+            try:
+                file_ids = [row[0] for row in conn.execute('SELECT id FROM files ORDER BY id')]
+            finally:
+                conn.close()
+
+            if file_ids:
+                manager = HashJobManager(db_path, LocalStorageConnector())
+                try:
+                    job = manager.request_hashes(file_ids)
+                    while job['status'] in ('queued', 'running'):
+                        time.sleep(0.01)
+                        job = manager.get_job(job['id'])
+                    hash_duration = job['duration_sec']
+                    bytes_hashed = job['bytes_hashed']
+                    hash_errors = sum(
+                        1 for item in job['files'].values()
+                        if item['status'] in ('failed', 'stale')
+                    )
+                finally:
+                    manager.shutdown()
     finally:
         if use_tracemalloc:
             _, peak_bytes = tracemalloc.get_traced_memory()
             tracemalloc.stop()
             peak_heap_mb = round(peak_bytes / (1024 * 1024), 2)
 
-    entry = dict(meta['perf'])
-    entry['kind'] = 'benchmark'
+    scan_perf = meta['perf']
+    scan_stages = scan_perf['stages']
+    duration_sec = scan_perf['duration_sec'] + hash_duration
+    entry = build_perf_entry(
+        kind='benchmark',
+        profile=profile_label,
+        scan_dir=scan_dir,
+        status='completed_with_hash_errors' if hash_errors else scan_perf['status'],
+        demo_mode=False,
+        verbose=verbose,
+        file_count=scan_perf['file_count'],
+        dir_count=scan_perf['dir_count'],
+        error_count=scan_perf['error_count'] + hash_errors,
+        total_bytes=scan_perf['total_bytes'],
+        unique_types=scan_perf['unique_types'],
+        duration_sec=duration_sec,
+        walk_sec=scan_stages['walk_sec'],
+        stat_sec=scan_stages['stat_sec'],
+        hash_sec=hash_duration,
+        upsert_sec=scan_stages['upsert_sec'],
+        commit_sec=scan_stages['commit_sec'],
+        db_size_bytes=scan_perf['db_size_bytes'],
+        bytes_hashed=bytes_hashed,
+        hash_mode='all' if hash_files else 'metadata_only',
+        peak_heap_mb=peak_heap_mb,
+        notes=notes,
+    )
     entry['profile'] = profile_label
-    if peak_heap_mb is not None:
-        entry['peak_heap_mb'] = peak_heap_mb
-    if notes:
-        entry['notes'] = notes
     return entry
 
 
@@ -256,6 +305,9 @@ def main() -> None:
     parser.add_argument('--db', dest='db_path', help='Optional SQLite DB path for scan benchmarks (default: temp file).')
     parser.add_argument('--log', dest='log_path', default=PERF_LOG_PATH, help=f'Performance log path (default: {PERF_LOG_PATH}).')
     parser.add_argument('--no-log', action='store_true', help='Do not append results to the performance log.')
+    hash_group = parser.add_mutually_exclusive_group()
+    hash_group.add_argument('--hash', action='store_true', help='Explicitly hash every file in the benchmark corpus.')
+    hash_group.add_argument('--compare-hashing', action='store_true', help='Compare metadata-only and explicit-hash scans on the same corpus.')
     parser.add_argument('--rescan', action='store_true', help='Also run an immediate warm re-scan of each corpus.')
     parser.add_argument('--verbose', action='store_true', help='Enable verbose scan formatting (stdout redirected to devnull).')
     parser.add_argument('--compare-verbose', action='store_true', help='Benchmark both verbose=False and verbose=True.')
@@ -263,6 +315,8 @@ def main() -> None:
     parser.add_argument('--keep-corpus', action='store_true', help='Keep generated synthetic directories.')
     parser.add_argument('--json', action='store_true', help='Print full JSON benchmark output to stdout.')
     args = parser.parse_args()
+    if args.compare_hashing and args.db_path:
+        parser.error('--db cannot be used with --compare-hashing; comparison runs require separate fresh databases')
 
     work_dir = tempfile.mkdtemp(prefix='mnemosylva_bench_')
     all_entries: list[dict] = []
@@ -279,43 +333,61 @@ def main() -> None:
                 targets.append((name, corpus_dir))
 
         for label, scan_dir in targets:
-            db_path = args.db_path or os.path.join(work_dir, f'index_{label}.db')
-            if not args.db_path and os.path.exists(db_path):
-                os.remove(db_path)
-
-            entry = run_scan_benchmark(
-                scan_dir,
-                db_path,
-                label,
-                verbose=args.verbose,
-                use_tracemalloc=args.tracemalloc,
+            modes = (
+                [(False, 'metadata-only'), (True, 'hash-enabled')]
+                if args.compare_hashing
+                else [(args.hash, 'hash-enabled' if args.hash else 'metadata-only')]
             )
-            all_entries.append(entry)
-            print(f"[{label}] {format_perf_line(entry)}")
+            for hash_files, mode_name in modes:
+                if args.db_path:
+                    db_path = args.db_path
+                else:
+                    suffix = f'_{mode_name.replace("-", "_")}' if args.compare_hashing else ''
+                    db_path = os.path.join(work_dir, f'index_{label}{suffix}.db')
+                if os.path.exists(db_path) and (not args.db_path or args.compare_hashing):
+                    os.remove(db_path)
 
-            if args.compare_verbose:
-                v_entry = run_scan_benchmark(
-                    scan_dir,
-                    db_path,
-                    label,
-                    verbose=True,
-                    use_tracemalloc=args.tracemalloc,
-                    notes='verbose=True',
-                )
-                all_entries.append(v_entry)
-                print(f"[{label} verbose] {format_perf_line(v_entry)}")
-
-            if args.rescan:
-                re_entry = run_scan_benchmark(
+                entry = run_scan_benchmark(
                     scan_dir,
                     db_path,
                     label,
                     verbose=args.verbose,
                     use_tracemalloc=args.tracemalloc,
-                    notes='warm re-scan',
+                    notes=(
+                        f'hash_mode={mode_name}; process peak RSS is a high-water mark'
+                        if args.compare_hashing
+                        else f'hash_mode={mode_name}'
+                    ),
+                    hash_files=hash_files,
                 )
-                all_entries.append(re_entry)
-                print(f"[{label} rescan] {format_perf_line(re_entry)}")
+                all_entries.append(entry)
+                print(f"[{label} {mode_name}] {format_perf_line(entry)}")
+
+                if args.compare_verbose:
+                    v_entry = run_scan_benchmark(
+                        scan_dir,
+                        db_path,
+                        label,
+                        verbose=True,
+                        use_tracemalloc=args.tracemalloc,
+                        notes=f'hash_mode={mode_name}; verbose=True',
+                        hash_files=hash_files,
+                    )
+                    all_entries.append(v_entry)
+                    print(f"[{label} {mode_name} verbose] {format_perf_line(v_entry)}")
+
+                if args.rescan:
+                    re_entry = run_scan_benchmark(
+                        scan_dir,
+                        db_path,
+                        label,
+                        verbose=args.verbose,
+                        use_tracemalloc=args.tracemalloc,
+                        notes=f'hash_mode={mode_name}; warm re-scan',
+                        hash_files=hash_files,
+                    )
+                    all_entries.append(re_entry)
+                    print(f"[{label} {mode_name} rescan] {format_perf_line(re_entry)}")
 
         if args.rows > 0:
             q_db_path = os.path.join(work_dir, 'query_bench.db')

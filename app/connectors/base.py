@@ -7,13 +7,14 @@ from typing import BinaryIO, Iterator
 
 @dataclass(frozen=True)
 class FileMetadata:
-    """Metadata describing a file discovered by a storage connector."""
+    """Metadata and an optional stable fingerprint for a discovered file."""
 
     path: str
     name: str
     size: int
     created: str
     modified: str
+    fingerprint: str | None = None
 
 
 class StorageConnector(ABC):

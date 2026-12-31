@@ -7,6 +7,8 @@ PERF_LOG_PATH = 'performance.log'
 SCAN_DIR = os.path.expanduser('~')
 MAX_DEMO_FILES = 50
 PER_PAGE = 100
+HASH_CHUNK_SIZE = 1024 * 1024
+MAX_HASH_BATCH = 500
 
 DEFAULT_DEMO_MODE = True
 DEFAULT_VERBOSE = True

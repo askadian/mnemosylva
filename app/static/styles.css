@@ -107,11 +107,13 @@ body {
 .table-meta a:hover { text-decoration: underline; }
 
 table { border-collapse: collapse; width: 100%; table-layout: fixed; }
-col.col-name     { width: 17%; }
-col.col-path     { width: 42%; }
-col.col-size     { width: 9%; }
-col.col-modified { width: 16%; }
-col.col-actions  { width: 16%; }
+col.col-select   { width: 4%; }
+col.col-name     { width: 15%; }
+col.col-path     { width: 33%; }
+col.col-size     { width: 8%; }
+col.col-modified { width: 14%; }
+col.col-hash     { width: 13%; }
+col.col-actions  { width: 13%; }
 
 thead th {
   background: #f7f8fa; border-bottom: 2px solid #dde1e7;
@@ -131,10 +133,21 @@ tr.file:hover td { background: #f0f6ff; }
 tr.file:last-child td { border-bottom: none; }
 
 td.col-name { font-weight: 500; }
+td.col-select { text-align: center; }
 td.col-path { color: #555; font-size: 13px; }
 td.col-size { text-align: right; color: #555; }
 td.col-modified { font-size: 13px; color: #666; }
+td.col-hash { color: #555; font-size: 12px; }
 td.col-actions { white-space: nowrap; }
+.hash-digest { color: #888; font-family: monospace; }
+.hash-controls { display: flex; align-items: center; gap: 8px; }
+.hash-controls button {
+  padding: 5px 10px; border: 0; border-radius: 4px;
+  background: #4a90d9; color: white; cursor: pointer;
+}
+.hash-controls button:disabled { background: #bbb; cursor: not-allowed; }
+.hash-controls button.btn-stop { background: #c0392b; }
+#hash-job-status { font-size: 12px; }
 
 .link-open   { color: #4a90d9; text-decoration: none; font-size: 12px; }
 .link-folder { color: #888; text-decoration: none; font-size: 12px; margin-left: 8px; }

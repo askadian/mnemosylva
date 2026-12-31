@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 
 from app import config as default_config
 from app.connectors import LocalStorageConnector, StorageConnector
+from app.hashing import HashJobManager
 from app.scanning import ScanState, Scanner
 
 if TYPE_CHECKING:
@@ -38,6 +39,11 @@ def create_app(
         state=scan_state,
         max_demo_files=app.config['MAX_DEMO_FILES'],
         perf_log_path=app.config['PERF_LOG_PATH'],
+    )
+    app.extensions['hash_jobs'] = HashJobManager(
+        db_path=app.config['DB_PATH'],
+        connector=storage_connector,
+        max_batch=app.config['MAX_HASH_BATCH'],
     )
 
     app.register_blueprint(web_bp)

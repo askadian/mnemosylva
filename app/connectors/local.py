@@ -25,6 +25,10 @@ class LocalStorageConnector(StorageConnector):
             size=stat.st_size,
             created=datetime.fromtimestamp(stat.st_ctime).isoformat(),
             modified=datetime.fromtimestamp(stat.st_mtime).isoformat(),
+            fingerprint=(
+                f'{stat.st_dev}:{stat.st_ino}:{stat.st_size}:'
+                f'{stat.st_mtime_ns}:{stat.st_ctime_ns}'
+            ),
         )
 
     def open_file(self, path: str) -> BinaryIO:

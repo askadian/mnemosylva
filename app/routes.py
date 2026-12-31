@@ -16,6 +16,10 @@ def _get_scanner():
     return current_app.extensions['scanner']
 
 
+def _get_hash_jobs():
+    return current_app.extensions['hash_jobs']
+
+
 @web_bp.route('/status')
 def status():
     scanner = _get_scanner()
@@ -43,8 +47,8 @@ def index():
     )
 
     files = [
-        enrich_file_row(name, path, size, modified)
-        for name, path, size, modified in raw_files
+        enrich_file_row(file_id, name, path, size, modified, file_hash, hash_status, hash_error)
+        for file_id, name, path, size, modified, file_hash, hash_status, hash_error in raw_files
     ]
 
     scanner = _get_scanner()
@@ -77,17 +81,60 @@ def action():
     scan_dir = request.form.get('scan_dir') or current_app.config['SCAN_DIR']
     db_path = current_app.config['DB_PATH']
     scanner = _get_scanner()
+    hash_jobs = _get_hash_jobs()
 
     if action_type == 'initialize':
+        if scanner.is_scanning() or hash_jobs.has_active_jobs():
+            return 'Wait for active scans and hash jobs to finish before initializing.', 409
         if 'clear' in request.form:
             clear_index(db_path)
         create_db(db_path)
     elif action_type == 'scan':
+        if hash_jobs.has_active_jobs():
+            return 'Wait for active hash jobs to finish before starting a scan.', 409
         scanner.start_scan(scan_dir, demo_mode=demo)
     elif action_type == 'stop':
         scanner.stop_scan()
 
     return redirect(url_for('web.index'))
+
+
+@web_bp.route('/api/hash-jobs', methods=['POST'])
+def request_hashes():
+    scanner = _get_scanner()
+    if scanner.is_scanning():
+        return jsonify({'error': 'Wait for the active scan to finish before hashing files.'}), 409
+
+    payload = request.get_json(silent=True)
+    file_ids = payload.get('file_ids') if isinstance(payload, dict) else None
+    if not isinstance(file_ids, list):
+        return jsonify({'error': 'JSON body must include a file_ids array.'}), 400
+
+    try:
+        job = _get_hash_jobs().request_hashes(file_ids)
+    except ValueError as exc:
+        return jsonify({'error': str(exc)}), 400
+    except LookupError as exc:
+        return jsonify({'error': str(exc)}), 404
+    except RuntimeError as exc:
+        return jsonify({'error': str(exc)}), 409
+    return jsonify(job), 202
+
+
+@web_bp.route('/api/hash-jobs/<job_id>', methods=['GET'])
+def hash_job_status(job_id: str):
+    job = _get_hash_jobs().get_job(job_id)
+    if job is None:
+        return jsonify({'error': 'Hash job not found.'}), 404
+    return jsonify(job)
+
+
+@web_bp.route('/api/hash-jobs/<job_id>/cancel', methods=['POST'])
+def cancel_hash_job(job_id: str):
+    job = _get_hash_jobs().cancel_job(job_id)
+    if job is None:
+        return jsonify({'error': 'Hash job not found.'}), 404
+    return jsonify(job), 202
 
 
 @web_bp.route('/performance')
