@@ -8,12 +8,14 @@ import time
 import unittest
 from datetime import datetime
 from pathlib import Path
+from unittest.mock import patch
 
 from app.connectors.base import FileMetadata, StorageConnector
 from app.connectors.local import LocalStorageConnector
 from app.db import create_db, get_connection, upsert_file
 from app.extraction import get_file_hash
 from app.hashing import HashJobManager
+from app.performance import measure_peak_rss_mb
 from app.scanning import Scanner
 
 
@@ -297,6 +299,11 @@ class OptionalHashingTests(unittest.TestCase):
 
         self.assertEqual(job['status'], 'cancelled')
         self.assertEqual(job['files'][str(file_id)]['status'], 'cancelled')
+
+    @patch('app.performance._windows_peak_rss_bytes', return_value=16 * 1024 * 1024)
+    @patch('app.performance.sys.platform', 'win32')
+    def test_peak_rss_measurement_uses_windows_fallback(self, _windows_peak_rss_bytes):
+        self.assertEqual(measure_peak_rss_mb(), 16)
 
 
 if __name__ == '__main__':

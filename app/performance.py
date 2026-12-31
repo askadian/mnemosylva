@@ -2,7 +2,6 @@
 
 import json
 import os
-import resource
 import sys
 import threading
 from datetime import datetime, timezone
@@ -21,10 +20,55 @@ STAGE_SPECS = (
 
 def measure_peak_rss_mb() -> float:
     """Return the process peak resident set size in megabytes."""
+    if sys.platform == 'win32':
+        return round(_windows_peak_rss_bytes() / (1024 * 1024), 2)
+
+    import resource
+
     rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     if sys.platform == 'darwin':
         return round(rss / (1024 * 1024), 2)
     return round(rss / 1024, 2)
+
+
+def _windows_peak_rss_bytes() -> int:
+    """Read the process peak working set using the Windows process API."""
+    import ctypes
+    from ctypes import wintypes
+
+    class ProcessMemoryCounters(ctypes.Structure):
+        _fields_ = [
+            ('cb', wintypes.DWORD),
+            ('PageFaultCount', wintypes.DWORD),
+            ('PeakWorkingSetSize', ctypes.c_size_t),
+            ('WorkingSetSize', ctypes.c_size_t),
+            ('QuotaPeakPagedPoolUsage', ctypes.c_size_t),
+            ('QuotaPagedPoolUsage', ctypes.c_size_t),
+            ('QuotaPeakNonPagedPoolUsage', ctypes.c_size_t),
+            ('QuotaNonPagedPoolUsage', ctypes.c_size_t),
+            ('PagefileUsage', ctypes.c_size_t),
+            ('PeakPagefileUsage', ctypes.c_size_t),
+        ]
+
+    kernel32 = ctypes.WinDLL('kernel32.dll', use_last_error=True)
+    psapi = ctypes.WinDLL('psapi.dll', use_last_error=True)
+    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    psapi.GetProcessMemoryInfo.argtypes = [
+        wintypes.HANDLE,
+        ctypes.POINTER(ProcessMemoryCounters),
+        wintypes.DWORD,
+    ]
+    psapi.GetProcessMemoryInfo.restype = wintypes.BOOL
+
+    counters = ProcessMemoryCounters()
+    counters.cb = ctypes.sizeof(counters)
+    if not psapi.GetProcessMemoryInfo(
+        kernel32.GetCurrentProcess(),
+        ctypes.byref(counters),
+        counters.cb,
+    ):
+        raise ctypes.WinError(ctypes.get_last_error())
+    return counters.PeakWorkingSetSize
 
 
 def get_db_size_bytes(db_path: str) -> int:
