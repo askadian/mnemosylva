@@ -3,6 +3,7 @@
 import os
 
 DB_PATH = 'file_index.db'
+PERF_LOG_PATH = 'performance.log'
 SCAN_DIR = os.path.expanduser('~')
 MAX_DEMO_FILES = 50
 PER_PAGE = 100

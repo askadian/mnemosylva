@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <title>Mnemosylva — Performance Results</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
+</head>
+<body>
+
+  <!-- ── Sticky top bar ── -->
+  <div class="top-bar">
+    <h1>Mnemosylva &mdash; Performance</h1>
+    <div class="top-bar-actions">
+      <a href="{{ url_for('web.index') }}" class="top-bar-link">&larr; Back to Index</a>
+      <a href="{{ url_for('web.performance') }}" class="top-bar-link">Refresh</a>
+      <a href="{{ url_for('web.performance_raw') }}" target="_blank" class="top-bar-link">Raw Log</a>
+    </div>
+  </div>
+
+  <div class="page">
+
+    {% if not summary.latest %}
+      <div class="perf-empty">
+        <h2>No performance data recorded yet</h2>
+        <p>Run a scan from the <a href="{{ url_for('web.index') }}">file index</a> or execute the benchmark script:</p>
+        <pre>python benchmark.py --profile mixed --rows 10000</pre>
+        <p class="perf-muted">Results are appended automatically to <code>{{ log_path }}</code>.</p>
+      </div>
+    {% else %}
+      {% set latest = summary.latest %}
+
+      <!-- ── KPI cards (latest run) ── -->
+      <div class="perf-kpi-grid">
+        <div class="perf-kpi">
+          <label>Throughput (Latest)</label>
+          <span class="perf-kpi-val">{{ "{:,.1f}".format(latest.get('files_per_sec', 0)) }} <small>files/s</small></span>
+          <div class="perf-kpi-sub">{{ "{:,.1f}".format(latest.get('dirs_per_sec', 0)) }} dirs/s</div>
+        </div>
+        <div class="perf-kpi">
+          <label>Hash / Read Speed</label>
+          <span class="perf-kpi-val">{{ "{:,.2f}".format(latest.get('mb_per_sec', 0)) }} <small>MB/s</small></span>
+          <div class="perf-kpi-sub">{{ format_size(latest.get('total_bytes', 0)) }} processed</div>
+        </div>
+        <div class="perf-kpi">
+          <label>Duration</label>
+          <span class="perf-kpi-val">
+            {% if latest.get('duration_sec', 0) < 1 %}
+              {{ "{:,.1f}".format(latest.get('duration_sec', 0) * 1000) }} <small>ms</small>
+            {% else %}
+              {{ "{:,.2f}".format(latest.get('duration_sec', 0)) }} <small>s</small>
+            {% endif %}
+          </span>
+          <div class="perf-kpi-sub">
+            <span class="badge badge-{{ latest.get('kind', 'scan') }}">{{ latest.get('kind', 'scan') }}</span>
+            <span class="badge badge-status-{{ latest.get('status', 'completed') }}">{{ latest.get('status', 'completed') }}</span>
+          </div>
+        </div>
+        <div class="perf-kpi">
+          <label>Files Indexed</label>
+          <span class="perf-kpi-val">{{ "{:,}".format(latest.get('file_count', 0)) }}</span>
+          <div class="perf-kpi-sub">
+            {{ "{:,}".format(latest.get('dir_count', 0)) }} dirs &middot; {{ latest.get('error_count', 0) }} errors
+          </div>
+        </div>
+        <div class="perf-kpi">
+          <label>Peak Memory (RSS)</label>
+          <span class="perf-kpi-val">{{ "{:,.1f}".format(latest.get('peak_rss_mb', 0)) }} <small>MB</small></span>
+          <div class="perf-kpi-sub">
+            {% if latest.get('peak_heap_mb') is not none %}
+              Heap peak: {{ "{:,.1f}".format(latest.get('peak_heap_mb')) }} MB
+            {% else %}
+              {{ summary.total_runs }} run(s) logged
+            {% endif %}
+          </div>
+        </div>
+        <div class="perf-kpi">
+          <label>SQLite DB Size</label>
+          <span class="perf-kpi-val">{{ format_size(latest.get('db_size_bytes', 0)) }}</span>
+          <div class="perf-kpi-sub">{{ "{:,.0f}".format(latest.get('bytes_per_file', 0)) }} B/file</div>
+        </div>
+      </div>
+
+      <!-- ── Two-column overview: stage breakdown + trend ── -->
+      <div class="perf-two-col">
+        <div class="perf-card">
+          <div class="perf-card-header">
+            <h2>Latest Stage Breakdown</h2>
+            <span class="perf-muted">
+              {% if latest.get('profile') %}profile: {{ latest.get('profile') }} &middot; {% endif %}
+              {{ latest.get('timestamp', '') }}
+            </span>
+          </div>
+
+          <div class="stage-bar" role="img" aria-label="Stage time breakdown">
+            {% for stage in summary.latest_stages %}
+              {% if stage.pct > 0 %}
+                <div class="stage-seg"
+                     style="width: {{ stage.pct }}%; background: {{ stage.color }};"
+                     title="{{ stage.label }}: {{ '%.2f'|format(stage.ms) }} ms ({{ '%.1f'|format(stage.pct) }}%)"></div>
+              {% endif %}
+            {% endfor %}
+          </div>
+
+          <table class="perf-table compact">
+            <thead>
+              <tr>
+                <th>Stage</th>
+                <th class="num">Time (ms)</th>
+                <th class="num">Share</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for stage in summary.latest_stages %}
+                <tr>
+                  <td>
+                    <span class="stage-dot" style="background: {{ stage.color }};"></span>
+                    {{ stage.label }}
+                  </td>
+                  <td class="num">{{ "{:,.2f}".format(stage.ms) }}</td>
+                  <td class="num">{{ "{:,.1f}".format(stage.pct) }}%</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+
+        <div class="perf-card">
+          <div class="perf-card-header">
+            <h2>Throughput Trend (files/s)</h2>
+            <span class="perf-muted">Last {{ summary.chart_runs|length }} run(s) &middot; max {{ "{:,.1f}".format(summary.max_fps) }}/s</span>
+          </div>
+
+          <div class="trend-chart">
+            {% for run in summary.chart_runs %}
+              <div class="trend-col"
+                   title="{{ run.kind }} ({{ run.label }}) — {{ '{:,.1f}'.format(run.files_per_sec) }} files/s, {{ '{:,.2f}'.format(run.mb_per_sec) }} MB/s, {{ run.file_count }} files in {{ '{:.3f}'.format(run.duration_sec) }}s&#10;{{ run.timestamp }}">
+                <div class="trend-bar-wrap">
+                  <div class="trend-bar trend-bar-{{ run.kind }}" style="height: {{ run.height_pct }}%;"></div>
+                </div>
+                <span class="trend-label">{{ run.label[:8] }}</span>
+              </div>
+            {% endfor %}
+          </div>
+
+          <div class="trend-legend">
+            <span><span class="stage-dot" style="background: #4a90d9;"></span> Scan</span>
+            <span><span class="stage-dot" style="background: #e67e22;"></span> Benchmark</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- ── SQLite Query Benchmarks (from latest benchmark entry with query data) ── -->
+      {% if summary.latest_query_benchmarks %}
+        <div class="table-wrap perf-section">
+          <div class="table-meta">
+            <span>
+              <b>SQLite Query Benchmarks</b>
+              &mdash; {{ "{:,}".format(summary.latest_query_benchmarks[0].get('row_count', 0)) }} rows
+              ({{ summary.latest_query_entry.get('timestamp', '') }})
+            </span>
+            <span class="perf-muted">EXPLAIN QUERY PLAN + latency percentiles</span>
+          </div>
+          <table class="perf-table">
+            <thead>
+              <tr>
+                <th>Query</th>
+                <th class="num">Rows Matched</th>
+                <th class="num">p50 (ms)</th>
+                <th class="num">p95 (ms)</th>
+                <th class="num">p99 (ms)</th>
+                <th class="num">Min / Max (ms)</th>
+                <th>Query Plan</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for q in summary.latest_query_benchmarks %}
+                <tr>
+                  <td><b>{{ q.name }}</b></td>
+                  <td class="num">{{ "{:,}".format(q.get('total_matched', 0)) }}</td>
+                  <td class="num">{{ "{:,.2f}".format(q.get('p50_ms', 0)) }}</td>
+                  <td class="num">{{ "{:,.2f}".format(q.get('p95_ms', 0)) }}</td>
+                  <td class="num">{{ "{:,.2f}".format(q.get('p99_ms', 0)) }}</td>
+                  <td class="num">{{ "{:,.2f}".format(q.get('min_ms', 0)) }} / {{ "{:,.2f}".format(q.get('max_ms', 0)) }}</td>
+                  <td class="plan-cell" title="{{ q.get('plan', '') }}">
+                    {% if q.get('full_scan') %}
+                      <span class="badge badge-warn">SCAN</span>
+                    {% else %}
+                      <span class="badge badge-ok">INDEX</span>
+                    {% endif %}
+                    <span class="plan-text">{{ q.get('plan', '') }}</span>
+                  </td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% endif %}
+
+      <!-- ── Run History Table ── -->
+      <div class="table-wrap perf-section">
+        <div class="table-meta">
+          <span>
+            <b>Run History</b> &mdash; {{ summary.total_runs }} total
+            ({{ summary.scan_count }} scans, {{ summary.benchmark_count }} benchmarks)
+          </span>
+          <div class="filter-pills">
+            <button type="button" class="pill active" onclick="filterRuns('all', this)">All</button>
+            <button type="button" class="pill" onclick="filterRuns('scan', this)">Scans</button>
+            <button type="button" class="pill" onclick="filterRuns('benchmark', this)">Benchmarks</button>
+          </div>
+        </div>
+        <table class="perf-table" id="perf-history">
+          <thead>
+            <tr>
+              <th>Timestamp</th>
+              <th>Type</th>
+              <th>Status</th>
+              <th>Directory / Profile</th>
+              <th class="num">Files</th>
+              <th class="num">Data</th>
+              <th class="num">Duration</th>
+              <th class="num">Files/s</th>
+              <th class="num">MB/s</th>
+              <th class="num">Hash</th>
+              <th class="num">RSS</th>
+              <th class="num">DB</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for e in entries %}
+              {% set st = e.get('stages') or {} %}
+              {% set dur = e.get('duration_sec', 0) %}
+              {% set hash_pct = (st.get('hash_sec', 0) / dur * 100) if dur > 0 else 0 %}
+              <tr class="perf-row" data-kind="{{ e.get('kind', 'scan') }}">
+                <td class="perf-ts">{{ e.get('timestamp', '—') }}</td>
+                <td><span class="badge badge-{{ e.get('kind', 'scan') }}">{{ e.get('kind', 'scan') }}</span></td>
+                <td><span class="badge badge-status-{{ e.get('status', 'completed') }}">{{ e.get('status', 'completed') }}</span></td>
+                <td title="{{ e.get('scan_dir', '') }}">
+                  {% if e.get('profile') %}<b>[{{ e.get('profile') }}]</b> {% endif %}
+                  {{ e.get('scan_dir', '—') }}
+                  {% if e.get('notes') %}<span class="perf-muted">({{ e.get('notes') }})</span>{% endif %}
+                </td>
+                <td class="num">{{ "{:,}".format(e.get('file_count', 0)) }}</td>
+                <td class="num">{{ format_size(e.get('total_bytes', 0)) }}</td>
+                <td class="num">{{ "{:,.3f}".format(dur) }}s</td>
+                <td class="num"><b>{{ "{:,.1f}".format(e.get('files_per_sec', 0)) }}</b></td>
+                <td class="num">{{ "{:,.2f}".format(e.get('mb_per_sec', 0)) }}</td>
+                <td class="num" title="Hash: {{ '{:.3f}'.format(st.get('hash_sec', 0)) }}s | Walk: {{ '{:.3f}'.format(st.get('walk_sec', 0)) }}s | Stat: {{ '{:.3f}'.format(st.get('stat_sec', 0)) }}s | Upsert: {{ '{:.3f}'.format(st.get('upsert_sec', 0)) }}s | Commit: {{ '{:.3f}'.format(st.get('commit_sec', 0)) }}s">
+                  {{ "{:,.0f}".format(hash_pct) }}%
+                </td>
+                <td class="num">{{ "{:,.1f}".format(e.get('peak_rss_mb', 0)) }} MB</td>
+                <td class="num">{{ format_size(e.get('db_size_bytes', 0)) }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+
+      <p class="perf-footer">Log file: <code>{{ log_path }}</code> (JSON Lines format)</p>
+    {% endif %}
+
+  </div>
+
+  <script>
+    function filterRuns(kind, btn) {
+      document.querySelectorAll('.filter-pills .pill').forEach(p => p.classList.remove('active'));
+      btn.classList.add('active');
+      document.querySelectorAll('#perf-history tbody tr.perf-row').forEach(row => {
+        row.style.display = (kind === 'all' || row.dataset.kind === kind) ? '' : 'none';
+      });
+    }
+  </script>
+</body>
+</html>

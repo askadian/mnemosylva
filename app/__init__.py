@@ -1,11 +1,15 @@
 """Mnemosylva Flask application factory."""
 
-from flask import Flask
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
 
 from app import config as default_config
 from app.connectors import LocalStorageConnector, StorageConnector
-from app.routes import web_bp
 from app.scanning import ScanState, Scanner
+
+if TYPE_CHECKING:
+    from flask import Flask
 
 
 def create_app(
@@ -13,6 +17,10 @@ def create_app(
     connector: StorageConnector | None = None,
 ) -> Flask:
     """Create and configure the Mnemosylva Flask application."""
+    from flask import Flask
+
+    from app.routes import web_bp
+
     app = Flask(__name__)
     app.config.from_object(default_config)
 
@@ -29,6 +37,7 @@ def create_app(
         connector=storage_connector,
         state=scan_state,
         max_demo_files=app.config['MAX_DEMO_FILES'],
+        perf_log_path=app.config['PERF_LOG_PATH'],
     )
 
     app.register_blueprint(web_bp)

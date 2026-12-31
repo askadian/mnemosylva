@@ -1,9 +1,12 @@
 """Flask routes for browsing, searching, and controlling the file index."""
 
-from flask import Blueprint, current_app, jsonify, redirect, render_template, request, url_for
+import os
+
+from flask import Blueprint, Response, current_app, jsonify, redirect, render_template, request, url_for
 
 from app.db import clear_index, create_db, query_files
-from app.extraction import enrich_file_row
+from app.extraction import enrich_file_row, format_size
+from app.performance import load_perf_entries, summarize_perf_entries
 from app.search import list_file_types, normalize_sort
 
 web_bp = Blueprint('web', __name__)
@@ -85,3 +88,28 @@ def action():
         scanner.stop_scan()
 
     return redirect(url_for('web.index'))
+
+
+@web_bp.route('/performance')
+def performance():
+    log_path = current_app.config['PERF_LOG_PATH']
+    entries = load_perf_entries(log_path)
+    summary = summarize_perf_entries(entries)
+    return render_template(
+        'performance.html',
+        entries=entries,
+        summary=summary,
+        log_path=log_path,
+        format_size=format_size,
+    )
+
+
+@web_bp.route('/performance/raw')
+def performance_raw():
+    log_path = current_app.config['PERF_LOG_PATH']
+    if not log_path or not os.path.exists(log_path):
+        return Response('', mimetype='text/plain; charset=utf-8')
+    with open(log_path, 'r', encoding='utf-8') as f:
+        content = f.read()
+    return Response(content, mimetype='text/plain; charset=utf-8')
+
