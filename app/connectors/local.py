@@ -33,3 +33,6 @@ class LocalStorageConnector(StorageConnector):
 
     def open_file(self, path: str) -> BinaryIO:
         return open(path, 'rb')
+
+    def delete_file(self, path: str) -> None:
+        os.remove(path)

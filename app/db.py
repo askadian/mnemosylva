@@ -47,6 +47,9 @@ def create_db(db_path: str) -> None:
             if name not in existing_columns:
                 c.execute(f'ALTER TABLE files ADD COLUMN {name} {definition}')
         c.execute(
+            'CREATE INDEX IF NOT EXISTS idx_files_live_size ON files (is_deleted, size)'
+        )
+        c.execute(
             "UPDATE files SET hash_status = 'stale', hash_algorithm = 'sha256' "
             "WHERE hash IS NOT NULL AND hash_status = 'not_requested'"
         )
@@ -230,6 +233,75 @@ def save_file_hash(
         return cursor.rowcount == 1
     finally:
         conn.close()
+
+
+def query_duplicate_hash_candidates(db_path: str) -> list[tuple]:
+    """Return only present files in size groups with at least two members."""
+    conn = get_connection(db_path)
+    try:
+        return conn.execute(
+            """WITH candidate_sizes AS (
+                   SELECT size
+                   FROM files
+                   WHERE is_deleted = 0 AND size IS NOT NULL
+                   GROUP BY size
+                   HAVING COUNT(*) > 1
+               )
+               SELECT id, path, name, files.size, modified, file_fingerprint,
+                      hash, hash_algorithm, hash_fingerprint, hash_status, hash_error
+               FROM files
+               JOIN candidate_sizes ON candidate_sizes.size = files.size
+               WHERE is_deleted = 0
+               ORDER BY files.size, id"""
+        ).fetchall()
+    finally:
+        conn.close()
+
+
+def get_current_duplicate_groups(db_path: str) -> list[dict]:
+    """Return groups backed by current SHA-256 hashes for same-sized files."""
+    rows = query_duplicate_hash_candidates(db_path)
+    by_size: dict[int, list[tuple]] = {}
+    for row in rows:
+        by_size.setdefault(row[3], []).append(row)
+
+    groups_by_key: dict[tuple[int, str], list[tuple]] = {}
+    for size, size_rows in by_size.items():
+        if len(size_rows) < 2:
+            continue
+        for row in size_rows:
+            if (
+                row[9] == 'complete'
+                and row[7] == 'sha256'
+                and row[6]
+                and row[5] is not None
+                and row[8] == row[5]
+            ):
+                groups_by_key.setdefault((size, row[6]), []).append(row)
+
+    groups = []
+    for (size, digest), members in groups_by_key.items():
+        if len(members) < 2:
+            continue
+        groups.append({
+            'hash': digest,
+            'size': size,
+            'count': len(members),
+            'total_bytes': size * len(members),
+            'reclaimable_bytes': size * (len(members) - 1),
+            'files': [
+                {
+                    'id': row[0],
+                    'path': row[1],
+                    'name': row[2],
+                    'size': row[3],
+                    'modified': row[4],
+                    'hash': row[6],
+                }
+                for row in members
+            ],
+        })
+    return groups
 
 
 def query_files(

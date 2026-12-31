@@ -35,3 +35,7 @@ class StorageConnector(ABC):
     @abstractmethod
     def open_file(self, path: str) -> BinaryIO:
         """Open the file at ``path`` for binary reading."""
+
+    def delete_file(self, path: str) -> None:
+        """Delete a file when the connector explicitly supports removal."""
+        raise NotImplementedError

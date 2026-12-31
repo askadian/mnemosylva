@@ -184,6 +184,67 @@ td.col-actions { white-space: nowrap; }
 
 .no-results { text-align: center; padding: 32px; color: #888; font-style: italic; }
 
+/* ── Duplicate finder and review ───────────────────────────── */
+.duplicate-warning {
+  background: #fff8e1; border: 1px solid #f0c24b; border-radius: 6px;
+  padding: 12px 16px; margin-bottom: 14px; line-height: 1.5;
+}
+.removal-warning { background: #fdecec; border-color: #d88; }
+.duplicate-toolbar, .removal-controls {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  background: white; border: 1px solid #dde1e7; border-radius: 6px;
+  padding: 12px 16px; margin-bottom: 14px;
+}
+.duplicate-toolbar button, .duplicate-filters button {
+  padding: 7px 12px; border: 0; border-radius: 4px;
+  background: #4a90d9; color: white; cursor: pointer;
+}
+.duplicate-toolbar button:disabled { background: #aaa; cursor: not-allowed; }
+#cancel-duplicate-scan, .btn-danger { background: #c0392b !important; color: white; }
+#duplicate-progress { width: min(440px, 100%); height: 18px; }
+#duplicate-scan-status, #removal-status { color: #444; font-size: 13px; }
+.duplicate-summary {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 10px; margin-bottom: 14px;
+}
+.duplicate-summary > div {
+  display: flex; flex-direction: column; gap: 5px;
+  padding: 12px 16px; background: white; border: 1px solid #dde1e7; border-radius: 6px;
+}
+.duplicate-summary span { color: #777; font-size: 12px; }
+.duplicate-summary strong { color: #1a1f36; font-size: 19px; }
+.duplicate-filters {
+  display: flex; align-items: end; gap: 12px; flex-wrap: wrap;
+  padding: 12px; margin-bottom: 12px; background: white;
+  border: 1px solid #dde1e7; border-radius: 6px;
+}
+.duplicate-filters label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #555; }
+.duplicate-filters input, .duplicate-filters select {
+  padding: 6px; border: 1px solid #ccd2da; border-radius: 4px; font: inherit;
+}
+.duplicate-filters a { color: #357abd; font-size: 13px; }
+.duplicate-group {
+  margin-bottom: 8px; background: white; border: 1px solid #dde1e7; border-radius: 6px;
+}
+.duplicate-group summary {
+  display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
+  padding: 12px 16px; cursor: pointer; color: #30394f;
+}
+.duplicate-group summary span { color: #666; font-size: 13px; }
+.duplicate-hash { margin: 4px 16px 8px; color: #555; overflow-wrap: anywhere; }
+.duplicate-file-list { list-style: none; padding: 0; margin: 0; }
+.duplicate-file-list li {
+  display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+  padding: 10px 16px; border-top: 1px solid #eee;
+}
+.duplicate-file-list li > span:first-child { flex: 1 1 280px; min-width: 0; }
+.duplicate-file-list small { display: block; margin-top: 3px; color: #666; overflow-wrap: anywhere; }
+.duplicate-file-list a, .duplicate-file-list button { color: #357abd; font-size: 12px; }
+.duplicate-file-list button { padding: 0; border: 0; background: transparent; cursor: pointer; }
+.removal-controls label { display: flex; align-items: center; gap: 7px; }
+.removal-controls .btn-danger { padding: 8px 12px; border: 0; border-radius: 4px; cursor: pointer; }
+.removal-controls .btn-danger:disabled { opacity: 0.6; cursor: wait; }
+
 /* ── Pagination ─────────────────────────────────────────────── */
 .pagination {
   display: flex; align-items: center; gap: 10px;
